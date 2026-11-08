@@ -248,6 +248,35 @@ func TestWorkersConfig(t *testing.T) {
 	})
 }
 
+// A chassis reports node names only when it says so.
+func TestChassisExposeNodeName(t *testing.T) {
+	load := func(t *testing.T, content string) *ChassisConfig {
+		t.Helper()
+		config, err := LoadConfig(writeConfig(t, content))
+		if err != nil {
+			t.Fatalf("Failed to load config: %v", err)
+		}
+		chassis, err := config.GetChassisByName("test-cluster")
+		if err != nil {
+			t.Fatalf("Failed to get chassis: %v", err)
+		}
+		return chassis
+	}
+
+	t.Run("off by default", func(t *testing.T) {
+		if load(t, minimalConfig("")).ExposeNodeName {
+			t.Error("Expected expose_node_name to default to false")
+		}
+	})
+
+	t.Run("from config file", func(t *testing.T) {
+		content := strings.Replace(minimalConfig(""), "    service_account: \"test-sa\"\n", "    service_account: \"test-sa\"\n    expose_node_name: true\n", 1)
+		if !load(t, content).ExposeNodeName {
+			t.Error("Expected expose_node_name: true to be read from the chassis")
+		}
+	})
+}
+
 func TestLoadConfigWithDefaults(t *testing.T) {
 	// Create a temporary directory and config file
 	tempDir := t.TempDir()

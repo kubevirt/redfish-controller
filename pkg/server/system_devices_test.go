@@ -25,6 +25,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -787,4 +788,100 @@ func TestSystemDevices_StorageAndNICsFollowTheVMI(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, getSystemPath(srv, "/redfish/v1/Systems/vm-1/Storage/1/Drives/data").Code, "staged in the VM only")
 	assert.Equal(t, http.StatusOK, getSystemPath(srv, "/redfish/v1/Systems/vm-1/Storage/1/Drives/hotplugged").Code)
 	assert.EqualValues(t, 2, getJSON(t, srv, "/redfish/v1/Systems/vm-1/EthernetInterfaces")["Members@odata.count"])
+}
+
+// exposeNodeName hot-reloads the test server's config with expose_node_name set
+// on the named chassis. A name the config does not have yet is added as one more
+// chassis over the fixed VM's namespace "ns".
+func exposeNodeName(srv *Server, chassisNames ...string) *Server {
+	cfg := *srv.currentConfig()
+	cfg.Chassis = slices.Clone(cfg.Chassis)
+	for _, name := range chassisNames {
+		i := slices.IndexFunc(cfg.Chassis, func(c config.ChassisConfig) bool { return c.Name == name })
+		if i < 0 {
+			cfg.Chassis = append(cfg.Chassis, config.ChassisConfig{Name: name, Namespace: "ns"})
+			i = len(cfg.Chassis) - 1
+		}
+		cfg.Chassis[i].ExposeNodeName = true
+	}
+	srv.UpdateConfig(&cfg)
+	return srv
+}
+
+// The ComputerSystem names the node a running VM is scheduled on, so an
+// inventory that also holds the nodes can link a VM to its host. A node name
+// describes the cluster, not the user's namespace, so a chassis has to opt in.
+func TestSystemNodeName(t *testing.T) {
+	runningOn := func(node string) *kubevirtv1.VirtualMachineInstance {
+		return vmiOf(kubevirtv1.VirtualMachineInstanceSpec{}, kubevirtv1.VirtualMachineInstanceStatus{
+			Phase: kubevirtv1.Running, NodeName: node})
+	}
+	kubeVirtOemOf := func(t *testing.T, system map[string]interface{}) map[string]interface{} {
+		t.Helper()
+		oem, ok := system["Oem"].(map[string]interface{})
+		require.True(t, ok, "the System has an Oem")
+		return oem["KubeVirt"].(map[string]interface{})
+	}
+	kubeVirtOem := func(t *testing.T, srv *Server) map[string]interface{} {
+		t.Helper()
+		return kubeVirtOemOf(t, getJSON(t, srv, "/redfish/v1/Systems/vm-1"))
+	}
+	patchBoot := func(t *testing.T, srv *Server) map[string]interface{} {
+		t.Helper()
+		req := httptest.NewRequest("PATCH", "/redfish/v1/Systems/vm-1", strings.NewReader(`{"Boot": {"BootSourceOverrideTarget": "Hdd", "BootSourceOverrideEnabled": "Continuous"}}`))
+		req = req.WithContext(logger.WithAuth(req.Context(), &auth.AuthContext{User: &auth.User{Username: "u", Chassis: []string{"c"}}}))
+		w := httptest.NewRecorder()
+		srv.handleSystem(w, req)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var system map[string]interface{}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &system))
+		return kubeVirtOemOf(t, system)
+	}
+
+	t.Run("a chassis that does not opt in reports no node", func(t *testing.T) {
+		srv := newDevicesTestServerWith(t, "", runningOn("worker-3"), nil)
+		kv := kubeVirtOem(t, srv)
+		assert.NotContains(t, kv, "NodeName")
+		assert.Contains(t, kv, "Processors")
+		assert.NotContains(t, patchBoot(t, srv), "NodeName", "nor does the boot PATCH response")
+	})
+
+	t.Run("a running VM reports its node next to the vCPU layout", func(t *testing.T) {
+		srv := exposeNodeName(newDevicesTestServerWith(t, "", runningOn("worker-3"), nil), "c")
+		kv := kubeVirtOem(t, srv)
+		assert.Equal(t, "worker-3", kv["NodeName"])
+		assert.Contains(t, kv, "Processors")
+		assert.Equal(t, "worker-3", patchBoot(t, srv)["NodeName"], "the boot PATCH response carries it too")
+	})
+
+	t.Run("the chassis the user is authorised through decides", func(t *testing.T) {
+		srv := exposeNodeName(newDevicesTestServerWith(t, "", runningOn("worker-3"), nil), "c-with-nodes")
+		asUserOf := func(chassis string) string {
+			w := getSystemPathAs(srv, "/redfish/v1/Systems/vm-1", &auth.User{Username: "u", Chassis: []string{chassis}})
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			return w.Body.String()
+		}
+		assert.NotContains(t, asUserOf("c"), "NodeName", "the same namespace through a chassis that did not opt in")
+		assert.Contains(t, asUserOf("c-with-nodes"), `"NodeName":"worker-3"`)
+	})
+
+	t.Run("a stopped VM has no node", func(t *testing.T) {
+		kv := kubeVirtOem(t, exposeNodeName(newDevicesTestServerWith(t, "", nil, nil), "c"))
+		assert.NotContains(t, kv, "NodeName")
+		assert.Contains(t, kv, "Processors", "the vCPU layout comes from the VM spec")
+	})
+
+	t.Run("a VMI in a final phase is not where the VM runs", func(t *testing.T) {
+		vmi := vmiOf(kubevirtv1.VirtualMachineInstanceSpec{}, kubevirtv1.VirtualMachineInstanceStatus{
+			Phase: kubevirtv1.Succeeded, NodeName: "worker-3"})
+		assert.NotContains(t, kubeVirtOem(t, exposeNodeName(newDevicesTestServerWith(t, "", vmi, nil), "c")), "NodeName")
+	})
+
+	t.Run("an unreadable VMI leaves the node out and the system still answers", func(t *testing.T) {
+		forbidden := apierrors.NewForbidden(schema.GroupResource{Resource: "virtualmachineinstances"}, "vm-1", errors.New("no access"))
+		srv := exposeNodeName(newDevicesTestServerWith(t, "", nil, nil, failVMIReads(forbidden)), "c")
+		w := getSystemPath(srv, "/redfish/v1/Systems/vm-1")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), "NodeName")
+	})
 }

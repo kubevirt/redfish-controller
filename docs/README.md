@@ -258,6 +258,16 @@ While your deployment is starting to deploy in the background, you can explore t
    }
    ```
 
+   A chassis configured with `expose_node_name: true` also reports `Oem.KubeVirt.NodeName`, the node the running VMI is scheduled on (`status.nodeName`), next to `Processors`. It is off by default, because a node name describes the cluster and not the user's namespace. When on, it is omitted while the VM is stopped and changes when the VM is live-migrated.
+
+   ```yaml
+   chassis:
+     - name: "chassis-0"
+       namespace: "namespace-0"
+       service_account: "kubevirt-redfish"
+       expose_node_name: true
+   ```
+
 3. **Review the Hardware of a Managed System**
 
    A system also exposes its processors, memory, disks and network interfaces. The examples below come from a virtual machine named `my-vm` with 2 sockets, 2 cores per socket, 2 threads per core, 512 MiB of memory, a root disk from a container image and a 3 GiB SATA disk. All of them are read-only and follow the links in the system response.

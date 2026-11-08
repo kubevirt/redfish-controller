@@ -235,6 +235,10 @@ chassis:
     vm_selector:
       labels:
         redfish-enabled: "true"
+    # Report the node a running VM is scheduled on as Oem.KubeVirt.NodeName in
+    # the ComputerSystem. Off by default: a node name tells the users of this
+    # chassis something about the cluster outside their namespace.
+    expose_node_name: false
 
 # =============================================================================
 # AUTHENTICATION CONFIGURATION
