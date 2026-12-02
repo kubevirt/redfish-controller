@@ -694,23 +694,13 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Hardware sub-resources: Memory, Processors, Storage, EthernetInterfaces.
-	// This must come before the PATCH branch below, which takes every PATCH
-	// whatever its path: otherwise a PATCH to a read-only resource is treated as
-	// a boot update instead of being answered with 405.
-	if len(pathParts) >= 6 && (pathParts[5] == "Memory" || pathParts[5] == "Processors" || pathParts[5] == "Storage" || pathParts[5] == "EthernetInterfaces") {
-		if !s.validateMethod(w, r, []string{"GET"}) {
-			return
-		}
-		namespace, vmName, _, ok := s.resolveSystemVMandCheckAccess(w, r, systemName)
-		if !ok {
-			return
-		}
-		s.handleSystemDevices(w, r, namespace, vmName, pathParts)
-		return
-	}
+	// They are read-only and share the GET and access checks of the system below.
+	isHardware := len(pathParts) >= 6 && (pathParts[5] == "Memory" || pathParts[5] == "Processors" || pathParts[5] == "Storage" || pathParts[5] == "EthernetInterfaces")
 
-	// Handle boot configuration updates
-	if r.Method == "PATCH" {
+	// Handle boot configuration updates. The PATCH branch takes every PATCH
+	// whatever its path, so a PATCH to a hardware resource must skip it and reach
+	// the GET check below, which answers 405.
+	if r.Method == "PATCH" && !isHardware {
 		s.handleBootUpdate(w, r, systemName)
 		return
 	}
@@ -728,6 +718,11 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 
 	namespace, vmName, chassisName, ok := s.resolveSystemVMandCheckAccess(w, r, systemName)
 	if !ok {
+		return
+	}
+
+	if isHardware {
+		s.handleSystemDevices(w, r, namespace, vmName, pathParts)
 		return
 	}
 
