@@ -660,6 +660,12 @@ func isResetActionPath(pathParts []string) bool {
 	return len(pathParts) == 7 && pathParts[5] == "Actions" && pathParts[6] == "ComputerSystem.Reset"
 }
 
+// isSystemPath reports whether pathParts (the split request path) is
+// exactly /redfish/v1/Systems/{id}, with an optional trailing slash.
+func isSystemPath(pathParts []string) bool {
+	return len(pathParts) == 5 || (len(pathParts) == 6 && pathParts[5] == "")
+}
+
 // handleSystem handles individual system (VM) endpoints.
 // It returns detailed information about a specific virtual machine.
 //
@@ -693,14 +699,8 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Hardware sub-resources: Memory, Processors, Storage, EthernetInterfaces.
-	// They are read-only and share the GET and access checks of the system below.
-	isHardware := len(pathParts) >= 6 && (pathParts[5] == "Memory" || pathParts[5] == "Processors" || pathParts[5] == "Storage" || pathParts[5] == "EthernetInterfaces")
-
-	// Handle boot configuration updates. The PATCH branch takes every PATCH
-	// whatever its path, so a PATCH to a hardware resource must skip it and reach
-	// the GET check below, which answers 405.
-	if r.Method == "PATCH" && !isHardware {
+	// Handle boot configuration updates, which only the system itself accepts
+	if r.Method == "PATCH" && isSystemPath(pathParts) {
 		s.handleBootUpdate(w, r, systemName)
 		return
 	}
@@ -721,7 +721,8 @@ func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if isHardware {
+	// Hardware sub-resources: Memory, Processors, Storage, EthernetInterfaces
+	if len(pathParts) >= 6 && (pathParts[5] == "Memory" || pathParts[5] == "Processors" || pathParts[5] == "Storage" || pathParts[5] == "EthernetInterfaces") {
 		s.handleSystemDevices(w, r, namespace, vmName, pathParts)
 		return
 	}

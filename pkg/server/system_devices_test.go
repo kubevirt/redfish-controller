@@ -586,6 +586,37 @@ func TestIsResetActionPath(t *testing.T) {
 	}
 }
 
+// Only the system itself accepts a PATCH. Below it, a valid boot payload must
+// not reach the boot update.
+func TestSystemDevices_PatchOnlyOnTheSystem(t *testing.T) {
+	srv := newDevicesTestServer(t, "")
+	for path, want := range map[string]int{
+		"/redfish/v1/Systems/vm-1/VirtualMedia":      http.StatusNotFound,
+		"/redfish/v1/Systems/vm-1/VirtualMedia/Cd":   http.StatusNotFound,
+		"/redfish/v1/Systems/vm-1/Bios":              http.StatusMethodNotAllowed,
+		"/redfish/v1/Systems/vm-1/Actions":           http.StatusMethodNotAllowed,
+		"/redfish/v1/Systems/vm-1//":                 http.StatusMethodNotAllowed,
+		"/redfish/v1/Systems/vm-1/Memory/1/Settings": http.StatusMethodNotAllowed,
+	} {
+		req := httptest.NewRequest("PATCH", path, strings.NewReader(`{"Boot": {"BootSourceOverrideEnabled": "Once"}}`))
+		req = req.WithContext(logger.WithAuth(req.Context(), &auth.AuthContext{User: &auth.User{Username: "u", Chassis: []string{"c"}}}))
+		w := httptest.NewRecorder()
+		srv.handleSystem(w, req)
+		assert.Equal(t, want, w.Code, path)
+	}
+}
+
+func TestIsSystemPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/redfish/v1/Systems/vm-1":        true,
+		"/redfish/v1/Systems/vm-1/":       true,
+		"/redfish/v1/Systems/vm-1//":      false,
+		"/redfish/v1/Systems/vm-1/Memory": false,
+	} {
+		assert.Equal(t, want, isSystemPath(strings.Split(path, "/")), path)
+	}
+}
+
 // Whatever the endpoint, a VMI that cannot be read (not "not found") is a 500
 // with no data, never the staged VM spec or an empty list.
 func TestSystemDevices_VMIReadErrorsAre500(t *testing.T) {
