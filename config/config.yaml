@@ -19,6 +19,7 @@ chassis:
     namespace: "namespace-0"                        # Namespace that corresponds to the Redfish chassis above
     service_account: "redfish-sa"                   # Service account that will be used to access the Redfish chassis
     description: "namespace-0 with test VMs"        # Description for your Redfish chassis
+    expose_node_name: false                         # Report the node a running VM is scheduled on as Oem.KubeVirt.NodeName (false is default)
   - name: "chassis-1"                               # Name you want the Redfish chassis to be called for a given namespace
     namespace: "namespace-1"                        # Namespace that corresponds to the Redfish chassis above
     service_account: "redfish-sa"                   # Service account that will be used to access the Redfish chassis

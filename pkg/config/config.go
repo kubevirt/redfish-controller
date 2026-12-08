@@ -119,6 +119,10 @@ type ChassisConfig struct {
 	ServiceAccount string                     `mapstructure:"service_account"`
 	Description    string                     `mapstructure:"description"`
 	VMSelector     *kubevirt.VMSelectorConfig `mapstructure:"vm_selector"`
+	// ExposeNodeName reports the node a running VM is scheduled on as
+	// Oem.KubeVirt.NodeName. It is off unless set: a node name tells the users
+	// of this chassis something about the cluster outside their namespace.
+	ExposeNodeName bool `mapstructure:"expose_node_name"`
 }
 
 // AuthConfig holds authentication configuration for Redfish API access.
